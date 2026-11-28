@@ -2,18 +2,19 @@
 
 Personal layout and mods for Herdr 0.1.16, cloned from `main`, `spaces`, `changes`,
 `pane`, and `agents`. Shipped files and generated app state stay in `~/.config/herdr-app`.
+The Panda layout uses `themes/panda.json`, based on Neovim's `panda-colorscheme` palette.
 
 Install from this dotfiles checkout:
 
 ```sh
-mkdir -p "$HOME/.config/herdr-app/layouts" "$HOME/.config/herdr-app/mods"
+mkdir -p "$HOME/.config/herdr-app"/{layouts,mods,themes}
 stow --simulate --verbose --target="$HOME" .
 stow --target="$HOME" .
 herdr-app do layout.switch --name panda
 ```
 
 Run these commands from the dotfiles checkout. Keep Herdr's top-level config,
-`layouts/`, and `mods/` directories real so its generated state and shipped files
+`layouts/`, `mods/`, and `themes/` directories real so its generated state and shipped files
 stay outside the repo. Stow links each custom mod as a whole directory: Herdr's
 module loader needs that for relative JavaScript imports. Use Stow's default
 directory folding for these mods. `install.sh` uses the same setup.
@@ -51,8 +52,7 @@ Copy mode selects text directly in the currently selected terminal pane, keeping
 its colors, contents, and scrollback. The pane header shows `COPY` and receives
 copy-mode keys so they do not reach the program. Regex input appears in that same
 header. Exiting clears the selection and returns typing to the same pane.
-The copy cursor and native text selections use a muted slate blue highlight
-(`#4c5c72`) that fits the Graphite palette while standing out against its background.
+The copy cursor and native text selections use Neovim's `DiffAdd` green (`#3d6b4f`).
 
 Cursor movement, selection highlighting, scrolling, and copying use Herdr's native
 terminal view. Word/paragraph movement and regex search use a read-only text snapshot

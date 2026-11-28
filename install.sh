@@ -46,7 +46,7 @@ APT_PKGS=" \
 set -ex
 
 function install_symlinks() {
-    mkdir -p "$HOME/.config/herdr-app/layouts" "$HOME/.config/herdr-app/mods"
+    mkdir -p "$HOME/.config/herdr-app"/{layouts,mods,themes}
     stow --target="$HOME" .
 }
 

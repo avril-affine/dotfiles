@@ -188,9 +188,7 @@
     }
   ],
   "background": "canvas",
-  "colors": {
-    "selection": "#4c5c72"
-  },
+  "theme": "panda",
   "terminal_padding": [
     14,
     12
