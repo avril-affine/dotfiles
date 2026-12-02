@@ -142,13 +142,17 @@ test("URL collection and terminal lookback remain bounded without scrolling alte
   assert.deepEqual(readArgs("t1", null), ["read", "t1", "--json", "--lines", "0"]);
 });
 
-async function urlShortcut(command, { text = "https://example.com/older\nhttps://example.com/newer", code = 0 } = {}) {
-  const opened = [], overlays = [], notices = [], reads = [];
-  let delivered = false, focus = { pane: "source-pane", terminal: "remote/t7" };
+async function prefixShortcut(command, {
+  text = "https://example.com/older\nhttps://example.com/newer", code = 0,
+  space, cwd, mainCheckout,
+} = {}) {
+  const opened = [], overlays = [], notices = [], reads = [], commands = [];
+  let delivered = false, focus = { pane: "source-pane", terminal: "remote/t7", cwd };
   let complete, fail;
   const done = new Promise((resolve, reject) => { complete = resolve; fail = reject; });
   const Shortcuts = loadView("panda-shortcuts", {
-    recentUrls, readArgs, LOOKBACK_LINES, MAX_URLS, checking: () => false,
+    recentUrls, readArgs, LOOKBACK_LINES, MAX_URLS, mainCheckout, checking: () => false, props: () => ({}),
+    spaces: () => space ? [space] : [],
     nextCommand: () => {
       if (delivered) return new Promise(() => {});
       delivered = true; return Promise.resolve(command);
@@ -161,15 +165,16 @@ async function urlShortcut(command, { text = "https://example.com/older\nhttps:/
       return { code, stdout: JSON.stringify({ text }), stderr: code ? "Cannot reach machine" : "" };
     },
     openOverlay: value => overlays.push(structuredClone(value)), notify: value => notices.push(structuredClone(value)),
+    run: (name, args) => commands.push([name, structuredClone(args)]),
   });
   const cx = { notify: () => complete(), open_url: url => opened.push(url), spawn: fn => fn(cx).catch(fail) };
   new Shortcuts().init({}, cx);
   await done;
-  return { opened, overlays, notices, reads };
+  return { opened, overlays, notices, reads, commands };
 }
 
 test("prefix+u opens a URL window for the original terminal with latest URLs first", async () => {
-  const f = await urlShortcut("urls");
+  const f = await prefixShortcut("urls");
   assert.deepEqual(f.opened, []);
   assert.equal(f.overlays[0].mod, "panda-urls");
   assert.equal(f.overlays[0].kind, "window");
@@ -179,7 +184,7 @@ test("prefix+u opens a URL window for the original terminal with latest URLs fir
 });
 
 test("prefix+U opens only the newest URL and never opens a floating window", async () => {
-  const f = await urlShortcut("url-last");
+  const f = await prefixShortcut("url-last");
   assert.deepEqual(f.opened, ["https://example.com/newer"]);
   assert.deepEqual(f.overlays, []);
   assert.deepEqual(f.notices, []);
@@ -187,11 +192,117 @@ test("prefix+U opens only the newest URL and never opens a floating window", asy
 
 test("the direct URL shortcut reports missing URLs or read errors without opening anything", async () => {
   for (const options of [{ text: "No links here" }, { code: 1 }]) {
-    const f = await urlShortcut("url-last", options);
+    const f = await prefixShortcut("url-last", options);
     assert.deepEqual(f.opened, []);
     assert.deepEqual(f.overlays, []);
     assert.equal(f.notices.length, 1);
   }
+});
+
+test("prefix+W opens the checkout picker and prefix+w opens the creation dialog", async () => {
+  const keys = JSON.parse(readFileSync(new URL("../.config/herdr-app/keys.json", import.meta.url), "utf8"))["layout:panda"];
+  const options = { cwd: "/repo/subdir", space: { active: true, id: "repo", folder: "/repo", machine: "remote" } };
+  const open = await prefixShortcut(keys["` shift-w"].split(".")[1], options);
+  assert.equal(open.overlays[0].mod, "panda-shortcuts");
+  assert.deepEqual(open.overlays[0].props.worktreePicker, { folder: "/repo/subdir", machine: "remote" });
+  const create = await prefixShortcut(keys["` w"].split(".")[1], options);
+  assert.equal(create.overlays[0].mod, "worktree");
+  assert.equal(create.overlays[0].props.action, "new");
+});
+
+function loadWorktreeScript(exports) {
+  const source = readFileSync(new URL("../.config/herdr-app/mods/panda-shortcuts/worktrees.js", import.meta.url), "utf8")
+    .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
+  return runInNewContext(source + "\n({ WorktreePicker, mainCheckout });", exports);
+}
+
+test("prefix+n creates a fresh space at the Git main checkout, or at the current directory outside Git", async () => {
+  const keys = JSON.parse(readFileSync(new URL("../.config/herdr-app/keys.json", import.meta.url), "utf8"))["layout:panda"];
+  const base = mkdtempSync(join(tmpdir(), "herdr-worktrees-"));
+  const root = join(base, "dotfiles"), linked = join(root, "worktree-a");
+  const git = (args, cwd) => {
+    const result = spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, encoding: "utf8" });
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const { mainCheckout } = loadWorktreeScript({ exec: async (command, args, { cwd, on }) => {
+    assert.equal(command, "git");
+    assert.equal(on, "remote");
+    assert.deepEqual(Array.from(args), ["worktree", "list", "--porcelain", "-z"]);
+    return git(args, cwd);
+  } });
+  try {
+    assert.equal(git(["init", "-q", root], base).code, 0);
+    assert.equal(git(["-c", "user.name=Herdr Test", "-c", "user.email=test@example.com",
+      "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Initial commit"], root).code, 0);
+    assert.equal(git(["worktree", "add", "-qb", "branch-a", linked], root).code, 0);
+    const registered = git(["worktree", "list"], root).stdout;
+    const actualRoot = git(["rev-parse", "--show-toplevel"], root).stdout.trim();
+    const command = keys["` n"].split(".")[1];
+    const options = { mainCheckout, space: { active: true, folder: linked, machine: "remote" } };
+    const fromLinked = await prefixShortcut(command, { ...options, cwd: linked });
+    assert.deepEqual(fromLinked.commands, [["space.new", { folder: actualRoot, machine: "remote" }]]);
+    const outside = await prefixShortcut(command, { ...options, cwd: base });
+    assert.deepEqual(outside.commands, [["space.new", { folder: base, machine: "remote" }]]);
+    assert.equal(git(["worktree", "list"], root).stdout, registered);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("the checkout picker only opens Git-listed worktrees and switches to an already open one", async () => {
+  const commands = [], reads = [], closed = [], jobs = [], handlers = {};
+  let filter = "";
+  const { WorktreePicker: Picker } = loadWorktreeScript({
+    InputState: { new: () => ({ on: (name, handler) => { handlers[name] = handler; }, focus() {}, value: () => filter }) },
+    ScrollHandle: { new: () => ({ scroll_to_item() {} }) },
+    exec: async (program, args, options) => {
+      reads.push([program, ...args]);
+      assert.equal(options.on, "remote");
+      if (args[0] === "worktree") {
+        assert.equal(options.cwd, "/repo/subdir");
+        return { code: 0, stdout: [
+          ["worktree /repo", "branch refs/heads/main"],
+          ["worktree /repo/feature worktree", "branch refs/heads/feature/a"],
+          ["worktree /detached", "detached"],
+          ["worktree /missing", "prunable gitdir file points to non-existent location"],
+          ["worktree /locked-missing", "locked"],
+          ["worktree /bare", "bare"],
+        ].map(fields => fields.join("\0") + "\0\0").join("") };
+      }
+      return options.cwd === "/locked-missing" ? { code: 1 } : { code: 0, stdout: options.cwd + "\n" };
+    },
+    panes: () => [{ tab: "existing-tab", cwd: "/repo/feature worktree/src" }],
+    spaces: () => [{ id: "existing", machine: "remote", folder: "/repo", tabs: [{ id: "existing-tab" }] }],
+    run: (name, args) => commands.push([name, structuredClone(args)]),
+    closeOverlay: id => closed.push(id),
+  });
+  const cx = { focus_handle: () => ({ focus() {} }), timer: { after() {} }, notify() {}, stop_propagation() {},
+    spawn: fn => jobs.push(fn(cx)) };
+  const makePicker = async () => {
+    const picker = new Picker({ folder: "/repo/subdir", machine: "remote" }, "picker", cx);
+    await Promise.all(jobs.splice(0));
+    return picker;
+  };
+  const picker = await makePicker();
+  assert.deepEqual(Array.from(picker.rows(), row => row.path), ["/repo", "/repo/feature worktree", "/detached"]);
+  filter = "branch-that-does-not-exist";
+  handlers.change(null, cx);
+  handlers.submit(null, cx);
+  assert.deepEqual(commands, []);
+  filter = "FEATURE/A";
+  handlers.change(null, cx);
+  handlers.submit(null, cx);
+  picker.key({ key: "enter" }, cx);
+  await Promise.all(jobs.splice(0));
+  assert.deepEqual(commands, [["space.select", { id: "existing" }]]);
+  assert.deepEqual(closed, ["picker"]);
+
+  await makePicker();
+  filter = "/detached";
+  handlers.change(null, cx);
+  handlers.submit(null, cx);
+  await Promise.all(jobs.splice(0));
+  assert.deepEqual(commands[1], ["space.new", { folder: "/detached", machine: "remote" }]);
+  assert.ok(reads.every(([, command]) => command === "rev-parse" || command === "worktree"));
+  assert.ok(reads.filter(([, command]) => command === "worktree").every(([, , action]) => action === "list"));
 });
 
 test("the floating URL list opens the keyboard-selected URL and Escape closes without opening", () => {

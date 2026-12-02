@@ -84,7 +84,7 @@
     "` z": "pane.zoom",
     "` u": "panda-shortcuts.urls",
     "` shift-u": "panda-shortcuts.url-last",
-    "` n": "space.new",
+    "` n": "panda-shortcuts.space-new",
     "` tab": "space.next",
     "` shift-tab": "space.prev",
     "` a": "agent.next",

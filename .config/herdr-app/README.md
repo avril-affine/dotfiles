@@ -38,10 +38,11 @@ Use the `panda` layout. Press backtick, release it, then press the shortcut:
 | \| / - / z | Split right / down / toggle pane zoom |
 | u | Floating URL list for the focused terminal, newest first |
 | U | Open the newest URL directly in the browser |
-| n | New space |
+| n | New space at the repository's main checkout, or in the focused directory outside Git |
 | Tab / Shift+Tab | Next / previous space |
 | a / A | Next / previous agent |
-| w / W | New / open worktree dialog |
+| w | New worktree dialog |
+| W | Search and open an existing worktree in the current repository |
 | [ | Copy mode |
 | backtick | Type a literal backtick |
 

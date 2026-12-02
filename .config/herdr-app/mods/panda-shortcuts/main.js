@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
-import { nextCommand, spaces, focused, panes, layout, run, openOverlay, theme, checking, hc, notify } from "herdr";
+import { nextCommand, spaces, focused, panes, layout, run, openOverlay, props, theme, checking, hc, notify } from "herdr";
 import { recentUrls, readArgs, LOOKBACK_LINES, MAX_URLS } from "./urls.js";
+import { mainCheckout, WorktreePicker } from "./worktrees.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -12,6 +13,11 @@ function find(node, id) {
 
 export default class Shortcuts extends View {
   init(_props, cx) {
+    const overlay = props();
+    if (overlay?.worktreePicker) {
+      this.picker = new WorktreePicker(overlay.worktreePicker, overlay.overlay, cx);
+      return;
+    }
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -43,12 +49,26 @@ export default class Shortcuts extends View {
               notify({ title: "Cannot read terminal URLs", body: String(error.message ?? error), level: "error" });
             }
           }
+        } else if (command === "space-new") {
+          const space = spaces().find(s => s.active);
+          const folder = focused()?.cwd || space?.folder;
+          const machine = space?.machine ?? null;
+          const root = folder ? await mainCheckout(folder, machine) : undefined;
+          run("space.new", { folder: root || folder || null, machine: machine ?? "" });
         } else if (command === "worktree-new" || command === "worktree-open") {
           const space = spaces().find(s => s.active);
-          if (space) openOverlay({
-            mod: "worktree", kind: "dialog", width: 560,
-            props: { space: space.id, folder: focused()?.cwd || space.folder, action: command === "worktree-new" ? "new" : "open" },
-          });
+          const folder = focused()?.cwd || space?.folder;
+          if (command === "worktree-open") {
+            openOverlay({
+              mod: "panda-shortcuts", kind: "dialog", width: 560, height: 480,
+              props: { worktreePicker: { folder, machine: space?.machine ?? null } },
+            });
+          } else if (space) {
+            openOverlay({
+              mod: "worktree", kind: "dialog", width: 560,
+              props: { space: space.id, folder, action: "new" },
+            });
+          }
         }
         cx.notify();
       }
@@ -56,6 +76,7 @@ export default class Shortcuts extends View {
   }
 
   render() {
+    if (this.picker) return this.picker.render();
     const t = theme();
     return div().id("prefix-help").size_full().flex().items_center().justify_center()
       .bg(t.chrome).border_t(1).border_color(t.border).text_color(t.dim).text_size(12)
