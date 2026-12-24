@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, checking } from "herdr";
+import { spaces, machines, panes, focused, run, nextCommand, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, checking } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -80,6 +80,8 @@ export default class Spaces extends View {
     this.over = null;
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
+    this.handle = cx.focus_handle();
+    this.visibleSpaces = [];
     this.machines = [];
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
@@ -88,10 +90,43 @@ export default class Spaces extends View {
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     if (checking()) return;
+    cx.spawn(async cx => {
+      for (;;) {
+        if (await nextCommand() === "toggle-selection") this.toggleSelection(cx);
+      }
+    });
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
+  }
+
+  toggleSelection(cx) {
+    if (this.handle.is_focused()) {
+      const target = focused();
+      if (target?.pane) run("pane.focus", { pane: target.pane });
+      else if (target?.terminal) run("pane.focus", { terminal: target.terminal });
+    } else {
+      this.handle.focus();
+    }
+    cx.notify();
+  }
+
+  selectSpace(key, cx) {
+    if (!this.handle.is_focused() || (key !== "j" && key !== "k")) return;
+    cx.stop_propagation();
+    const current = spaces().find(space => space.active)?.id;
+    const index = this.visibleSpaces.indexOf(current);
+    const nextIndex = key === "j" ? index + 1 : index - 1;
+    const next = index === -1 && key === "k" ? this.visibleSpaces.at(-1) : this.visibleSpaces[nextIndex];
+    if (!next) return;
+    run("space.select", { id: next });
+    // Selecting a space can give its pane the keyboard. Reclaim it for the list.
+    cx.spawn(async cx => {
+      await cx.sleep(1);
+      this.handle.focus();
+      cx.notify();
+    });
   }
 
   checkNew(cx) {
@@ -343,7 +378,11 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = this.ordered();
-    const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    this.visibleSpaces = [];
+    const draw = (r) => {
+      this.visibleSpaces.push(r.w.id);
+      return collapsed ? this.compact(r, t) : this.row(r, t);
+    };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -533,6 +572,7 @@ export default class Spaces extends View {
   render() {
     const t = theme();
     const collapsed = narrow();
+    const selecting = this.handle.is_focused();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
     const ids = new Set(sp.map(p => p.id));
@@ -554,7 +594,9 @@ export default class Spaces extends View {
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
+      .track_focus(this.handle).on_key_down((event, cx) => this.selectSpace(event.keystroke, cx))
+      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(selecting ? t.accent : t.dim)
+        .when(selecting, el => el.bg(t.selected))
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child("Spaces"))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))

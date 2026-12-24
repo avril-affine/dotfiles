@@ -1,8 +1,8 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc, notify, checking } from "herdr";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { agents, terminals, panes, focused, spaces, run, nextCommand, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc, notify, checking } from "herdr";
 import { markUnread } from "./unread.js";
 
 function find(node, id) {
@@ -85,6 +85,9 @@ function icon(p, size, color) {
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
+    this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
+    this.visibleAgents = new Map();
     this.folded = new Set();
     this.markingUnread = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
@@ -94,7 +97,41 @@ export default class Agents extends View {
     if (!Array.isArray(this.pendingPins)) this.pendingPins = [];
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
-    if (!checking()) cx.timer.every(30000, (cx) => cx.notify());
+    if (checking()) return;
+    cx.spawn(async cx => {
+      for (;;) {
+        if (await nextCommand() === "toggle-selection") this.toggleSelection(cx);
+      }
+    });
+    cx.timer.every(30000, (cx) => cx.notify());
+  }
+
+  toggleSelection(cx) {
+    if (this.handle.is_focused()) {
+      const target = focused();
+      if (target?.pane) run("pane.focus", { pane: target.pane });
+      else if (target?.terminal) run("pane.focus", { terminal: target.terminal });
+    } else {
+      this.handle.focus();
+    }
+    cx.notify();
+  }
+
+  selectAgent(key, cx) {
+    if (!this.handle.is_focused() || (key !== "j" && key !== "k")) return;
+    cx.stop_propagation();
+    const addresses = [...this.visibleAgents.keys()];
+    const index = addresses.indexOf(focused()?.agent);
+    const nextIndex = key === "j" ? index + 1 : index - 1;
+    const next = index === -1 && key === "k" ? addresses.at(-1) : addresses[nextIndex];
+    if (!next) return;
+    run("agent.focus", { terminal: next });
+    // Keep the list's keyboard focus while the selected terminal changes.
+    cx.spawn(async cx => {
+      await cx.sleep(1);
+      this.handle.focus();
+      cx.notify();
+    });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -250,6 +287,7 @@ export default class Agents extends View {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
+    const selecting = this.handle.is_focused();
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
@@ -277,9 +315,9 @@ export default class Agents extends View {
 
     const withKids = (a, i) => {
       const subs = collapsed ? [] : this.tree(all, a.address);
-      const r = row(a, i, subs);
+      const r = { address: a.address, element: row(a, i, subs) };
       if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      return [r, ...subs.map((s) => ({ address: s.t.address, element: this.subRow(t, s, shown, byPriority) }))];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
@@ -444,7 +482,14 @@ export default class Agents extends View {
     };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : groups.flatMap((g) => [{ element: header(g) }, ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+    this.visibleAgents.clear();
+    rows.forEach(({ address }, i) => {
+      if (this.listed.has(address) && !this.visibleAgents.has(address)) this.visibleAgents.set(address, i);
+    });
+    const activeRow = selecting ? this.visibleAgents.get(shown) : undefined;
+    if (activeRow !== undefined && activeRow !== this.revealedAt) this.scroll.scroll_to_item(activeRow);
+    this.revealedAt = activeRow;
 
     return v_flex()
       .size_full()
@@ -453,6 +498,8 @@ export default class Agents extends View {
       .border_t(1)
       .border_color(t.border)
       .text_size(13)
+      .track_focus(this.handle)
+      .on_key_down((event, cx) => this.selectAgent(event.keystroke, cx))
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
@@ -463,7 +510,8 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+            .when(selecting, el => el.bg(t.selected))
+            .child(div().text_size(11.5).font_medium().text_color(selecting ? t.accent : t.dim).child("Agents"))
             .child(
               div()
                 .id("ag-sort")
@@ -479,18 +527,20 @@ export default class Agents extends View {
       .when(list.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
+        .track_scroll(this.scroll).children(rows.map(({ element }) => element)))
       .when(collapsed, (el) =>
         el.child(
           h_flex()
             .h(28)
             .items_center()
             .justify_center()
+            .when(selecting, el => el.bg(t.selected))
             .child(
               div()
                 .id("collapse")
                 .text_size(13)
-                .text_color(t.dim)
+                .text_color(selecting ? t.accent : t.dim)
                 .hover((s) => s.text_color(t.foreground))
                 .on_click(toggleSidebar)
                 .child("»"),

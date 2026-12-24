@@ -49,6 +49,12 @@ export default class Shortcuts extends View {
               notify({ title: "Cannot read terminal URLs", body: String(error.message ?? error), level: "error" });
             }
           }
+        } else if (command === "space-select" || command === "agent-select") {
+          if (find(layout(), "sidebar")?.hidden) {
+            run("layout.show", { id: "sidebar" });
+            await cx.sleep(1);
+          }
+          run(command === "space-select" ? "panda-spaces.toggle-selection" : "panda-agents.toggle-selection");
         } else if (command === "space-new") {
           const space = spaces().find(s => s.active);
           const folder = focused()?.cwd || space?.folder;

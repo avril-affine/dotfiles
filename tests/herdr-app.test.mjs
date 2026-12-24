@@ -31,6 +31,7 @@ function sidebarFixture({ status = "idle", turn = 7, reply } = {}) {
       if (key === "id") return id => { nodes.set(id, node); return result; };
       if (key === "when") return (on, apply) => on ? apply(result) : result;
       if (key === "on_click") return handler => { node.click = handler; return result; };
+      if (key === "on_key_down") return handler => { node.keyDown = handler; return result; };
       if (key === "child") return child => { if (child?.node) child.node.parent = node; return result; };
       if (key === "children") return children => { for (const child of children) if (child?.node) child.node.parent = node; return result; };
       return () => result;
@@ -41,13 +42,15 @@ function sidebarFixture({ status = "idle", turn = 7, reply } = {}) {
     { address: "remote/t7", pane: "clicked-pane", tab: "clicked-tab", space: "space", space_name: "Project", status, seq: 1, program: { agent: true, name: "Codex", key: "codex" } },
     { address: "t8", pane: "focused-pane", tab: "other-tab", space: "space", space_name: "Project", status: "idle", seq: 2, focused: true, program: { agent: true, name: "Codex", key: "codex" } },
   ];
+  let selected = list[1], sidebarFocused = false;
   const Agents = loadView("panda-agents", {
     div: element, h_flex: element, v_flex: element, svg: element, image: element,
-    markUnread, checking: () => false, props: () => ({}), agents: () => list,
+    ScrollHandle: { new: () => ({ scroll_to_item() {} }) },
+    markUnread, checking: () => true, props: () => ({}), agents: () => list,
     panes: () => list.map(a => ({ ...a, terminal: a.address })),
     terminals: () => list.map(a => ({ ...a, state: "live" })),
     spaces: () => [{ id: "space", tabs: list.map(a => ({ id: a.tab, name: "Agent" })) }],
-    focused: () => ({ agent: "t8", pane: "focused-pane" }),
+    focused: () => ({ agent: selected.address, pane: selected.pane }),
     layout: () => ({ id: "sidebar", size: { px: 268 } }),
     shared: () => null, setAgentOrder() {},
     theme: () => ({ dim: "#777777", idle: "#888888", done: "#96b2d7" }),
@@ -56,16 +59,22 @@ function sidebarFixture({ status = "idle", turn = 7, reply } = {}) {
       calls.push(Array.from(args));
       return reply ? reply(args) : { code: 0, stdout: JSON.stringify({ turn }), stderr: "" };
     },
-    run: (name, args) => commands.push([name, structuredClone(args)]), notify: value => notices.push(structuredClone(value)),
+    run: (name, args) => {
+      commands.push([name, structuredClone(args)]);
+      if (name === "agent.focus") selected = list.find(a => a.address === args.terminal);
+      if (name === "agent.focus" || name === "pane.focus") sidebarFocused = false;
+    },
+    notify: value => notices.push(structuredClone(value)),
   });
   const cx = {
-    notify() {}, timer: { every() {} },
+    notify() {}, sleep: async () => {},
+    focus_handle: () => ({ is_focused: () => sidebarFocused, focus: () => { sidebarFocused = true; } }),
     spawn: fn => { const job = fn(cx); jobs.push(job); return job; },
   };
   const view = new Agents();
   view.init({}, cx);
   view.hovered = "remote/t7";
-  view.render(cx);
+  const root = view.render(cx);
   const click = id => {
     let node = nodes.get(id), stopped = false;
     assert.ok(node, `Missing sidebar control ${id}`);
@@ -76,7 +85,15 @@ function sidebarFixture({ status = "idle", turn = 7, reply } = {}) {
       node = node.parent;
     }
   };
-  return { view, calls, commands, notices, click, flush: () => Promise.all(jobs.splice(0)) };
+  const press = keystroke => {
+    let stopped = false;
+    root.node.keyDown({ keystroke }, { ...cx, stop_propagation: () => { stopped = true; } });
+    return stopped;
+  };
+  return {
+    view, calls, commands, notices, click, press, render: () => view.render(cx),
+    toggleSelection: () => view.toggleSelection(cx), flush: () => Promise.all(jobs.splice(0)),
+  };
 }
 
 test("clicking a sidebar status dot marks only that agent unread without opening its pane", async () => {
@@ -98,6 +115,30 @@ test("sidebar row and pin clicks keep their own actions", () => {
   f.click("pin-remote/t7");
   assert.deepEqual(f.commands, [["pane.focus", { pane: "clicked-pane" }], ["terminal.pin", { terminal: "remote/t7", pinned: true }]]);
   assert.deepEqual(f.calls, []);
+});
+
+test("agent selection moves through visible rows and returns to terminal input", async () => {
+  const f = sidebarFixture({ status: "working" });
+  assert.equal(f.press("k"), false);
+  f.toggleSelection();
+  f.click("sec-2");
+  f.render();
+  assert.equal(f.press("k"), true);
+  assert.deepEqual(f.commands, []);
+  f.click("sec-2");
+  f.render();
+  assert.equal(f.press("k"), true);
+  await f.flush();
+  assert.equal(f.press("j"), true);
+  await f.flush();
+  assert.equal(f.press("shift-j"), false);
+  f.toggleSelection();
+  assert.equal(f.press("k"), false);
+  assert.deepEqual(f.commands, [
+    ["agent.focus", { terminal: "remote/t7" }],
+    ["agent.focus", { terminal: "t8" }],
+    ["pane.focus", { pane: "focused-pane" }],
+  ]);
 });
 
 test("sidebar unread failures show an error without opening the agent", async () => {
@@ -144,7 +185,7 @@ test("URL collection and terminal lookback remain bounded without scrolling alte
 
 async function prefixShortcut(command, {
   text = "https://example.com/older\nhttps://example.com/newer", code = 0,
-  space, cwd, mainCheckout,
+  space, cwd, mainCheckout, sidebarHidden = false,
 } = {}) {
   const opened = [], overlays = [], notices = [], reads = [], commands = [];
   let delivered = false, focus = { pane: "source-pane", terminal: "remote/t7", cwd };
@@ -152,7 +193,7 @@ async function prefixShortcut(command, {
   const done = new Promise((resolve, reject) => { complete = resolve; fail = reject; });
   const Shortcuts = loadView("panda-shortcuts", {
     recentUrls, readArgs, LOOKBACK_LINES, MAX_URLS, mainCheckout, checking: () => false, props: () => ({}),
-    spaces: () => space ? [space] : [],
+    spaces: () => space ? [space] : [], layout: () => ({ id: "sidebar", hidden: sidebarHidden }),
     nextCommand: () => {
       if (delivered) return new Promise(() => {});
       delivered = true; return Promise.resolve(command);
@@ -167,7 +208,7 @@ async function prefixShortcut(command, {
     openOverlay: value => overlays.push(structuredClone(value)), notify: value => notices.push(structuredClone(value)),
     run: (name, args) => commands.push([name, structuredClone(args)]),
   });
-  const cx = { notify: () => complete(), open_url: url => opened.push(url), spawn: fn => fn(cx).catch(fail) };
+  const cx = { notify: () => complete(), open_url: url => opened.push(url), spawn: fn => fn(cx).catch(fail), sleep: async () => {} };
   new Shortcuts().init({}, cx);
   await done;
   return { opened, overlays, notices, reads, commands };
@@ -208,6 +249,21 @@ test("prefix+W opens the checkout picker and prefix+w opens the creation dialog"
   const create = await prefixShortcut(keys["` w"].split(".")[1], options);
   assert.equal(create.overlays[0].mod, "worktree");
   assert.equal(create.overlays[0].props.action, "new");
+});
+
+test("sidebar selection shortcuts toggle focus and reveal a hidden sidebar", async () => {
+  const keys = JSON.parse(readFileSync(new URL("../.config/herdr-app/keys.json", import.meta.url), "utf8"))["layout:panda"];
+  assert.equal(keys["` shift-tab"], undefined);
+  assert.equal(keys["` shift-a"], undefined);
+  for (const [key, target] of [["` tab", "panda-spaces"], ["` a", "panda-agents"]]) {
+    const [mod, command] = keys[key].split(".");
+    const toggle = `${target}.toggle-selection`;
+    assert.equal(mod, "panda-shortcuts");
+    assert.deepEqual((await prefixShortcut(command)).commands, [[toggle, undefined]]);
+    assert.deepEqual((await prefixShortcut(command, { sidebarHidden: true })).commands, [
+      ["layout.show", { id: "sidebar" }], [toggle, undefined],
+    ]);
+  }
 });
 
 function loadWorktreeScript(exports) {
@@ -499,6 +555,46 @@ test("folding worktrees hides only children and keeps the space order", () => {
   assert.deepEqual(moved, []);
   folded = { main: false };
   assert.deepEqual(Array.from(view.ordered(), row => row.w.id), ["main", "child"]);
+});
+
+test("j and k select visible spaces until focus returns to the active pane", async () => {
+  let active = "main", sidebarFocused = false, swallowed = 0;
+  const jobs = [], commands = [];
+  const Spaces = loadView("panda-spaces", {
+    spaces: () => ["main", "folded-worktree", "other"].map(id => ({ id, active: id === active })),
+    focused: () => ({ pane: `${active}-pane` }),
+    run: (name, args) => {
+      commands.push([name, structuredClone(args)]);
+      sidebarFocused = false;
+      if (name === "space.select") active = args.id;
+    },
+  });
+  const view = new Spaces();
+  view.visibleSpaces = ["main", "other"];
+  view.handle = { is_focused: () => sidebarFocused, focus: () => { sidebarFocused = true; } };
+  const cx = {
+    notify() {}, sleep: async () => {}, spawn: fn => jobs.push(fn(cx)),
+    stop_propagation: () => { swallowed++; },
+  };
+
+  view.selectSpace("j", cx);
+  assert.equal(swallowed, 0);
+  view.toggleSelection(cx);
+  view.selectSpace("j", cx);
+  await Promise.all(jobs.splice(0));
+  assert.equal(active, "other");
+  view.selectSpace("k", cx);
+  await Promise.all(jobs.splice(0));
+  assert.equal(active, "main");
+  view.selectSpace("k", cx);
+  view.selectSpace("shift-j", cx);
+  assert.equal(swallowed, 3);
+  view.toggleSelection(cx);
+  view.selectSpace("j", cx);
+  assert.equal(swallowed, 3);
+  assert.deepEqual(commands, [
+    ["space.select", { id: "other" }], ["space.select", { id: "main" }], ["pane.focus", { pane: "main-pane" }],
+  ]);
 });
 
 function nativeFixture({ cols = 12, rows = 20, height = 4, offset = 0, alternate = false, cursor = { row: 5, col: 4 }, bottom = rows - 1, text = "one two\nalpha beta\nlast" } = {}) {

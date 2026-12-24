@@ -39,8 +39,8 @@ Use the `panda` layout. Press backtick, release it, then press the shortcut:
 | u | Floating URL list for the focused terminal, newest first |
 | U | Open the newest URL directly in the browser |
 | n | New space at the repository's main checkout, or in the focused directory outside Git |
-| Tab / Shift+Tab | Next / previous space |
-| a / A | Next / previous agent |
+| Tab | Toggle between space selection and the terminal. Use j / k to select the space below / above. |
+| a | Toggle between agent selection and the terminal. Use j / k to select the agent below / above. |
 | w | New worktree dialog |
 | W | Search and open an existing worktree in the current repository |
 | [ | Copy mode |
@@ -86,7 +86,7 @@ The Changes panel keeps its diff preview and commit controls.
 
 Spaces that have nested worktree spaces show a chevron before the name. Click
 it to collapse/expand their children; the choice persists. Folding changes the
-sidebar display, so prefix+Tab can still select a folded worktree.
+sidebar display, and j/k navigate the visible rows when the sidebar has focus.
 
 Click the status dot beside an agent's pin in the sidebar to mark that agent
 unread without opening its pane. Both the idle ring and the filled **Done** dot
