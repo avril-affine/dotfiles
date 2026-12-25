@@ -113,8 +113,12 @@ export default class Spaces extends View {
   }
 
   selectSpace(key, cx) {
-    if (!this.handle.is_focused() || (key !== "j" && key !== "k")) return;
+    if (!this.handle.is_focused() || (key !== "j" && key !== "k" && key !== "escape")) return;
     cx.stop_propagation();
+    if (key === "escape") {
+      this.toggleSelection(cx);
+      return;
+    }
     const current = spaces().find(space => space.active)?.id;
     const index = this.visibleSpaces.indexOf(current);
     const nextIndex = key === "j" ? index + 1 : index - 1;

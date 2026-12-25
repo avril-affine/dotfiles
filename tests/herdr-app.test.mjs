@@ -117,9 +117,10 @@ test("sidebar row and pin clicks keep their own actions", () => {
   assert.deepEqual(f.calls, []);
 });
 
-test("agent selection moves through visible rows and returns to terminal input", async () => {
+test("agent selection moves through visible rows and Escape returns to terminal input", async () => {
   const f = sidebarFixture({ status: "working" });
   assert.equal(f.press("k"), false);
+  assert.equal(f.press("escape"), false);
   f.toggleSelection();
   f.click("sec-2");
   f.render();
@@ -132,12 +133,16 @@ test("agent selection moves through visible rows and returns to terminal input",
   assert.equal(f.press("j"), true);
   await f.flush();
   assert.equal(f.press("shift-j"), false);
-  f.toggleSelection();
+  assert.equal(f.press("k"), true);
+  await f.flush();
+  assert.equal(f.press("escape"), true);
   assert.equal(f.press("k"), false);
+  assert.equal(f.press("escape"), false);
   assert.deepEqual(f.commands, [
     ["agent.focus", { terminal: "remote/t7" }],
     ["agent.focus", { terminal: "t8" }],
-    ["pane.focus", { pane: "focused-pane" }],
+    ["agent.focus", { terminal: "remote/t7" }],
+    ["pane.focus", { pane: "clicked-pane" }],
   ]);
 });
 
@@ -557,7 +562,7 @@ test("folding worktrees hides only children and keeps the space order", () => {
   assert.deepEqual(Array.from(view.ordered(), row => row.w.id), ["main", "child"]);
 });
 
-test("j and k select visible spaces until focus returns to the active pane", async () => {
+test("j and k select visible spaces and Escape returns focus to the active pane", async () => {
   let active = "main", sidebarFocused = false, swallowed = 0;
   const jobs = [], commands = [];
   const Spaces = loadView("panda-spaces", {
@@ -578,6 +583,7 @@ test("j and k select visible spaces until focus returns to the active pane", asy
   };
 
   view.selectSpace("j", cx);
+  view.selectSpace("escape", cx);
   assert.equal(swallowed, 0);
   view.toggleSelection(cx);
   view.selectSpace("j", cx);
@@ -589,11 +595,17 @@ test("j and k select visible spaces until focus returns to the active pane", asy
   view.selectSpace("k", cx);
   view.selectSpace("shift-j", cx);
   assert.equal(swallowed, 3);
-  view.toggleSelection(cx);
   view.selectSpace("j", cx);
-  assert.equal(swallowed, 3);
+  await Promise.all(jobs.splice(0));
+  view.selectSpace("escape", cx);
+  view.selectSpace("j", cx);
+  view.selectSpace("escape", cx);
+  assert.equal(swallowed, 5);
   assert.deepEqual(commands, [
-    ["space.select", { id: "other" }], ["space.select", { id: "main" }], ["pane.focus", { pane: "main-pane" }],
+    ["space.select", { id: "other" }],
+    ["space.select", { id: "main" }],
+    ["space.select", { id: "other" }],
+    ["pane.focus", { pane: "other-pane" }],
   ]);
 });
 

@@ -118,8 +118,12 @@ export default class Agents extends View {
   }
 
   selectAgent(key, cx) {
-    if (!this.handle.is_focused() || (key !== "j" && key !== "k")) return;
+    if (!this.handle.is_focused() || (key !== "j" && key !== "k" && key !== "escape")) return;
     cx.stop_propagation();
+    if (key === "escape") {
+      this.toggleSelection(cx);
+      return;
+    }
     const addresses = [...this.visibleAgents.keys()];
     const index = addresses.indexOf(focused()?.agent);
     const nextIndex = key === "j" ? index + 1 : index - 1;

@@ -48,6 +48,7 @@ Use the `panda` layout. Press backtick, release it, then press the shortcut:
 
 Existing Cmd shortcuts are retained. Backtick is reserved as a prefix in this
 layout; type it twice to send one to the terminal.
+While selecting a space or agent, press Esc to return focus to the selected terminal.
 
 Copy mode selects text directly in the currently selected terminal pane, keeping
 its colors, contents, and scrollback. The pane header shows `COPY` and receives
